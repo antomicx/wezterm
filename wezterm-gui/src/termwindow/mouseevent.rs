@@ -380,22 +380,31 @@ impl super::TermWindow {
     fn find_window_at_screen_coords(
         &self,
         screen_coords: ::window::ScreenPoint,
-        prefer_self: bool,
+        allow_self: bool,
     ) -> Option<(::window::Window, ::window::ScreenRect)> {
         let fe = crate::frontend::front_end();
-        let mut fallback = None;
+        let mut hits: Vec<(::window::Window, ::window::ScreenRect)> = Vec::new();
+        let mut candidates: Vec<crate::termwindow::pane_drag::DropWindowCandidate> = Vec::new();
+
         for gui_win in fe.gui_windows() {
             if let Some(rect) = gui_win.window.get_window_screen_rect() {
                 if rect.contains(screen_coords) {
+                    let index = hits.len();
                     let is_self = gui_win.mux_window_id == self.mux_window_id;
-                    if (prefer_self && is_self) || (!prefer_self && !is_self) {
-                        return Some((gui_win.window, rect));
-                    }
-                    fallback = Some((gui_win.window, rect));
+                    let z_order = gui_win.window.get_window_z_order();
+                    candidates.push(crate::termwindow::pane_drag::DropWindowCandidate {
+                        index,
+                        is_self,
+                        z_order,
+                    });
+                    hits.push((gui_win.window, rect));
                 }
             }
         }
-        fallback
+
+        let best_idx =
+            crate::termwindow::pane_drag::select_drop_window_candidate(&candidates, allow_self)?;
+        hits.into_iter().nth(best_idx)
     }
 
     fn drag_pane_title_bar(

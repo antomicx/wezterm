@@ -222,6 +222,53 @@ pub struct PaneDropTarget {
     pub highlight_rect: RectF,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DropWindowCandidate {
+    pub index: usize,
+    pub is_self: bool,
+    pub z_order: Option<usize>,
+}
+
+pub fn select_drop_window_candidate(
+    candidates: &[DropWindowCandidate],
+    allow_self: bool,
+) -> Option<usize> {
+    if candidates.is_empty() {
+        return None;
+    }
+
+    let best_by_z = |iter: &[&DropWindowCandidate]| -> Option<usize> {
+        iter.iter()
+            .max_by(|a, b| match (a.z_order, b.z_order) {
+                (Some(za), Some(zb)) => za.cmp(&zb),
+                (Some(_), None) => std::cmp::Ordering::Greater,
+                (None, Some(_)) => std::cmp::Ordering::Less,
+                (None, None) => std::cmp::Ordering::Equal,
+            })
+            .map(|c| c.index)
+    };
+
+    if !allow_self {
+        let others: Vec<&DropWindowCandidate> =
+            candidates.iter().filter(|c| !c.is_self).collect();
+        if !others.is_empty() {
+            return best_by_z(&others);
+        }
+        return candidates.first().map(|c| c.index);
+    }
+
+    if candidates.iter().any(|c| c.z_order.is_some()) {
+        let all: Vec<&DropWindowCandidate> = candidates.iter().collect();
+        return best_by_z(&all);
+    }
+
+    candidates
+        .iter()
+        .find(|c| c.is_self)
+        .or_else(|| candidates.first())
+        .map(|c| c.index)
+}
+
 pub fn compute_drop_edge(
     local_x: f32,
     local_y: f32,
@@ -785,5 +832,101 @@ mod tests {
         set_custom_pane_title(pane_id, Some("server".to_string()));
         clear_custom_pane_title(pane_id);
         assert_eq!(get_custom_pane_title(pane_id), None);
+    }
+
+    #[test]
+    fn select_drop_window_candidate_respects_z_order_and_allow_self() {
+        assert_eq!(select_drop_window_candidate(&[], true), None);
+
+        // Two overlapping non-self windows: topmost (higher z_order) wins
+        // even when it appears later in iteration order.
+        let overlapping_others = [
+            DropWindowCandidate {
+                index: 0,
+                is_self: false,
+                z_order: Some(2),
+            },
+            DropWindowCandidate {
+                index: 1,
+                is_self: false,
+                z_order: Some(7),
+            },
+        ];
+        assert_eq!(
+            select_drop_window_candidate(&overlapping_others, false),
+            Some(1)
+        );
+        assert_eq!(
+            select_drop_window_candidate(&overlapping_others, true),
+            Some(1)
+        );
+
+        // Multi-pane self behind another window: window on top wins.
+        let other_above_self = [
+            DropWindowCandidate {
+                index: 0,
+                is_self: true,
+                z_order: Some(3),
+            },
+            DropWindowCandidate {
+                index: 1,
+                is_self: false,
+                z_order: Some(6),
+            },
+        ];
+        assert_eq!(
+            select_drop_window_candidate(&other_above_self, true),
+            Some(1)
+        );
+
+        // Multi-pane self above another window: self wins when visually on top.
+        let self_above_other = [
+            DropWindowCandidate {
+                index: 0,
+                is_self: true,
+                z_order: Some(9),
+            },
+            DropWindowCandidate {
+                index: 1,
+                is_self: false,
+                z_order: Some(4),
+            },
+        ];
+        assert_eq!(
+            select_drop_window_candidate(&self_above_other, true),
+            Some(0)
+        );
+
+        // Single-pane self above another window: cannot drop on self, so the
+        // topmost other window underneath wins.
+        assert_eq!(
+            select_drop_window_candidate(&self_above_other, false),
+            Some(1)
+        );
+
+        // Single-pane self with no other window at cursor: falls back to self.
+        let only_self = [DropWindowCandidate {
+            index: 0,
+            is_self: true,
+            z_order: Some(5),
+        }];
+        assert_eq!(select_drop_window_candidate(&only_self, false), Some(0));
+
+        // No Z-order available: falls back to preferring self if allow_self,
+        // otherwise first non-self.
+        let no_z = [
+            DropWindowCandidate {
+                index: 0,
+                is_self: false,
+                z_order: None,
+            },
+            DropWindowCandidate {
+                index: 1,
+                is_self: true,
+                z_order: None,
+            },
+        ];
+        assert_eq!(select_drop_window_candidate(&no_z, true), Some(1));
+        assert_eq!(select_drop_window_candidate(&no_z, false), Some(0));
     }
 }

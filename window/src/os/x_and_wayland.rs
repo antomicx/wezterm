@@ -394,6 +394,14 @@ impl WindowOps for Window {
         }
     }
 
+    fn get_window_z_order(&self) -> Option<usize> {
+        match self {
+            Self::X11(x) => x.get_window_z_order(),
+            #[cfg(feature = "wayland")]
+            Self::Wayland(_) => None,
+        }
+    }
+
     fn set_text_cursor_position(&self, cursor: Rect) {
         match self {
             Self::X11(x) => x.set_text_cursor_position(cursor),

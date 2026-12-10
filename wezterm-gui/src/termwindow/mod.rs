@@ -577,6 +577,10 @@ impl TermWindow {
             self.current_mouse_buttons.clear();
             self.current_mouse_capture = None;
             self.is_click_to_focus_window = false;
+            self.dragging = None;
+            if let Some(old_win) = self.pane_drag_last_window.take() {
+                old_win.notify(TermWindowNotif::ClearPaneDragTarget);
+            }
 
             for state in self.pane_state.borrow_mut().values_mut() {
                 state.mouse_terminal_coords.take();
@@ -1460,7 +1464,7 @@ impl TermWindow {
                                 );
                             } else {
                                 let _ = mux.focus_pane_and_containing_tab(src_pane_id);
-                                win.invalidate();
+                                Self::invalidate_all_gui_windows();
                                 win.focus();
                             }
                         })

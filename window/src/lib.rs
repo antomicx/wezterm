@@ -301,8 +301,15 @@ pub trait WindowOps {
     fn set_window_position(&self, _coords: ScreenPoint) {}
 
     /// Returns the window's client area rectangle in screen coordinates,
-    /// if supported by the windowing backend.
+    /// if supported by the windowing backend and the window is currently
+    /// visible on the active desktop.
     fn get_window_screen_rect(&self) -> Option<ScreenRect> {
+        None
+    }
+
+    /// Returns the window's stacking order index (higher means closer to
+    /// the top/front of the Z-order), if supported by the windowing backend.
+    fn get_window_z_order(&self) -> Option<usize> {
         None
     }
 

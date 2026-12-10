@@ -2097,6 +2097,62 @@ impl WindowOps for XWindow {
     fn get_window_screen_rect(&self) -> Option<ScreenRect> {
         let conn = Connection::get()?;
         let xconn = conn.x11();
+
+        // Ignore windows that are not currently viewable (e.g. minimized,
+        // withdrawn, shaded, or unmapped on another virtual desktop).
+        let attrs = xconn
+            .send_and_wait_request(&xcb::x::GetWindowAttributes { window: self.0 })
+            .ok()?;
+        if attrs.map_state() != xcb::x::MapState::Viewable {
+            return None;
+        }
+
+        // Also ignore windows explicitly marked hidden via _NET_WM_STATE_HIDDEN.
+        if let Ok(state_reply) = xconn.send_and_wait_request(&xcb::x::GetProperty {
+            delete: false,
+            window: self.0,
+            property: xconn.atom_net_wm_state,
+            r#type: xcb::x::ATOM_ATOM,
+            long_offset: 0,
+            long_length: 1024,
+        }) {
+            if state_reply
+                .value::<xcb::x::Atom>()
+                .contains(&xconn.atom_state_hidden)
+            {
+                return None;
+            }
+        }
+
+        // Ignore windows residing on a different virtual desktop (unless sticky: 0xFFFFFFFF).
+        if let (Ok(cur_reply), Ok(win_reply)) = (
+            xconn.send_and_wait_request(&xcb::x::GetProperty {
+                delete: false,
+                window: xconn.root,
+                property: xconn.atom_net_current_desktop,
+                r#type: xcb::x::ATOM_CARDINAL,
+                long_offset: 0,
+                long_length: 1,
+            }),
+            xconn.send_and_wait_request(&xcb::x::GetProperty {
+                delete: false,
+                window: self.0,
+                property: xconn.atom_net_wm_desktop,
+                r#type: xcb::x::ATOM_CARDINAL,
+                long_offset: 0,
+                long_length: 1,
+            }),
+        ) {
+            if let (Some(&cur_desktop), Some(&win_desktop)) = (
+                cur_reply.value::<u32>().first(),
+                win_reply.value::<u32>().first(),
+            ) {
+                if win_desktop != 0xFFFF_FFFF && win_desktop != cur_desktop {
+                    return None;
+                }
+            }
+        }
+
         let geom = xconn
             .send_and_wait_request(&xcb::x::GetGeometry {
                 drawable: xcb::x::Drawable::Window(self.0),
@@ -2116,6 +2172,25 @@ impl WindowOps for XWindow {
             geom.width() as isize,
             geom.height() as isize,
         ))
+    }
+
+    fn get_window_z_order(&self) -> Option<usize> {
+        let conn = Connection::get()?;
+        let xconn = conn.x11();
+        let reply = xconn
+            .send_and_wait_request(&xcb::x::GetProperty {
+                delete: false,
+                window: xconn.root,
+                property: xconn.atom_net_client_list_stacking,
+                r#type: xcb::x::ATOM_WINDOW,
+                long_offset: 0,
+                long_length: 1024,
+            })
+            .ok()?;
+        reply
+            .value::<xcb::x::Window>()
+            .iter()
+            .position(|&w| w == self.0)
     }
 
     fn set_text_cursor_position(&self, cursor: Rect) {
